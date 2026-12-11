@@ -1,0 +1,34 @@
+# UE5 build artifacts
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Build/
+
+# macOS Xcode
+*.xcworkspace
+*.xcodeproj
+
+# macOS
+.DS_Store
+
+# Build log
+build-ue5.log
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Compiled test binaries
+Tests/test_sim_core
+Tests/test_sim_core_clang
+Tests/test_sim_core_gcc
+*.o
+*.out
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*~

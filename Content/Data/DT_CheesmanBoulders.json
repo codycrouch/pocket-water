@@ -1,0 +1,47 @@
+[
+  {
+    "Name": "boulder-upper",
+    "BoulderId": "boulder-upper",
+    "DisplayName": "Upper Granite",
+    "PocketName": "Upper Boulder Pocket",
+    "bEmergent": true,
+    "PositionMeters": { "X": 11.5, "Y": 10.5 },
+    "RadiusMeters": 1.6
+  },
+  {
+    "Name": "boulder-center",
+    "BoulderId": "boulder-center",
+    "DisplayName": "Split-Current Rock",
+    "PocketName": "Center Boulder Pocket",
+    "bEmergent": true,
+    "PositionMeters": { "X": 18.2, "Y": 13.8 },
+    "RadiusMeters": 1.9
+  },
+  {
+    "Name": "boulder-lower",
+    "BoulderId": "boulder-lower",
+    "DisplayName": "Lower Channel Boulder",
+    "PocketName": "Lower Boulder Pocket",
+    "bEmergent": true,
+    "PositionMeters": { "X": 23.4, "Y": 8.8 },
+    "RadiusMeters": 1.5
+  },
+  {
+    "Name": "rock-mid-1",
+    "BoulderId": "rock-mid-1",
+    "DisplayName": "Mid Cushion Stone",
+    "PocketName": "Mid-Stream Cushion",
+    "bEmergent": false,
+    "PositionMeters": { "X": 15.0, "Y": 7.4 },
+    "RadiusMeters": 1.1
+  },
+  {
+    "Name": "rock-far-1",
+    "BoulderId": "rock-far-1",
+    "DisplayName": "Far Shelf Rock",
+    "PocketName": "Far Seam Pocket",
+    "bEmergent": false,
+    "PositionMeters": { "X": 26.5, "Y": 15.5 },
+    "RadiusMeters": 1.2
+  }
+]
