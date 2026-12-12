@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# open-in-ue5.sh — One-command build & launch for Pocket Water on macOS (Apple Silicon)
+# open-in-ue5.sh — One-command build & launch for Pocket Water on macOS
 #
 # Usage:
-#   ./open-in-ue5.sh                     # auto-detect UE5 install
-#   UE5_ROOT=/path/to/UE_5.5 ./open-in-ue5.sh  # manual override
+#   ./open-in-ue5.sh                                      # auto-detect UE5
+#   UE5_ROOT=/path/to/UE_5.5 ./open-in-ue5.sh             # manual override
+#   UE5_ROOT=/path/to/UnrealEditor.app ./open-in-ue5.sh   # .app also works
 #
 # What it does:
-#   1. Finds Unreal Engine 5 (5.6, 5.5, 5.4) on this Mac
+#   1. Finds the newest Unreal Engine 5.x on this Mac
 #   2. Verifies Xcode / Command Line Tools
 #   3. Patches PocketWater.uproject EngineAssociation to match installed version
 #   4. Compiles PocketWaterEditor (Mac Development)
@@ -30,34 +31,160 @@ warn()  { echo -e "${YELLOW}[PW]${NC} $*"; }
 err()   { echo -e "${RED}[PW]${NC} $*" >&2; }
 info()  { echo -e "${CYAN}[PW]${NC} $*"; }
 
+# ---------- helpers ----------
+
+_normalize_ue5_root() {
+    local path="$1"
+    if [[ "$path" == */Engine/Binaries/Mac/UnrealEditor.app* ]]; then
+        path="${path%%/Engine/Binaries/Mac/UnrealEditor.app*}"
+    elif [[ "$path" == */Engine/Binaries/Mac/UnrealEditor ]]; then
+        path="${path%%/Engine/Binaries/Mac/UnrealEditor}"
+    elif [[ "$(basename "$path")" == "UnrealEditor.app" ]]; then
+        path="${path%%/Engine/Binaries/Mac/UnrealEditor.app}"
+        [[ -d "$path" ]] || path="${path%%/UnrealEditor.app}"
+    fi
+    if [[ -d "$path/Engine" ]]; then
+        echo "$path"
+    else
+        echo ""
+    fi
+}
+
+_ue5_sort_key() {
+    local name
+    name="$(basename "$1")"
+    if [[ "$name" =~ ^UE_5\.([0-9]+) ]]; then
+        printf '%04d' "${BASH_REMATCH[1]}"
+    else
+        echo "0000"
+    fi
+}
+
+_pick_highest() {
+    local best="" best_minor=-1
+    for dir in "$@"; do
+        [[ -d "$dir" ]] || continue
+        local name
+        name="$(basename "$dir")"
+        if [[ "$name" =~ ^UE_5\.([0-9]+) ]]; then
+            local minor="${BASH_REMATCH[1]}"
+            if (( minor > best_minor )); then
+                best_minor=$minor
+                best="$dir"
+            fi
+        fi
+    done
+    echo "$best"
+}
+
 # ---------- 1. Find Unreal Engine ----------
 
 find_ue5() {
-    if [[ -n "${UE5_ROOT:-}" ]] && [[ -d "$UE5_ROOT" ]]; then
-        log "Using UE5_ROOT override: $UE5_ROOT"
-        return 0
+    # 1a. Honor UE5_ROOT override (accept UE_5.x root or UnrealEditor.app path)
+    if [[ -n "${UE5_ROOT:-}" ]]; then
+        local normalized
+        normalized="$(_normalize_ue5_root "$UE5_ROOT")"
+        if [[ -n "$normalized" ]] && [[ -d "$normalized" ]]; then
+            UE5_ROOT="$normalized"
+            log "Using UE5_ROOT override: $UE5_ROOT"
+            return 0
+        elif [[ -d "$UE5_ROOT" ]] && [[ -d "$UE5_ROOT/Engine" ]]; then
+            log "Using UE5_ROOT override: $UE5_ROOT"
+            return 0
+        fi
+        warn "UE5_ROOT=$UE5_ROOT does not look like a UE5 install (no Engine/ dir). Trying auto-detect..."
     fi
 
+    local -a candidates=()
+
+    # 1b. Read Epic Games Launcher's LauncherInstalled.dat
+    local dat_paths=(
+        "/Users/Shared/UnrealEngineLauncher/LauncherInstalled.dat"
+        "$HOME/Library/Application Support/Epic/UnrealEngineLauncher/LauncherInstalled.dat"
+    )
+    for dat in "${dat_paths[@]}"; do
+        if [[ -f "$dat" ]]; then
+            local launcher_hits
+            launcher_hits=$(python3 -c "
+import json, sys, os
+try:
+    with open('$dat') as f:
+        data = json.load(f)
+    for entry in data.get('InstallationList', []):
+        loc = entry.get('InstallLocation', '')
+        name = entry.get('AppName', '') + '/' + os.path.basename(loc)
+        if '/UE_5.' in loc or os.path.basename(loc).startswith('UE_5.'):
+            if os.path.isdir(loc):
+                print(loc)
+except Exception:
+    pass
+" 2>/dev/null || true)
+            while IFS= read -r hit; do
+                [[ -n "$hit" ]] && candidates+=("$hit")
+            done <<< "$launcher_hits"
+        fi
+    done
+
+    # 1c. Scan filesystem directories for UE_5.* (not hardcoded versions)
     local search_dirs=(
         "/Users/Shared/Epic Games"
         "/Applications/Epic Games"
+        "/Applications"
         "$HOME/Epic Games"
+        "$HOME/Applications"
     )
-    local versions=("UE_5.6" "UE_5.5" "UE_5.4")
-
     for dir in "${search_dirs[@]}"; do
-        for ver in "${versions[@]}"; do
-            local candidate="$dir/$ver"
-            if [[ -d "$candidate" ]]; then
-                UE5_ROOT="$candidate"
-                log "Found $ver at $candidate"
-                return 0
-            fi
-        done
+        if [[ -d "$dir" ]]; then
+            for ue_dir in "$dir"/UE_5.*; do
+                [[ -d "$ue_dir" ]] && candidates+=("$ue_dir")
+            done
+        fi
     done
 
+    # 1c-extra. Scan /Volumes (external drives, depth 1-2)
+    if [[ -d /Volumes ]]; then
+        for vol in /Volumes/*; do
+            [[ -d "$vol" ]] || continue
+            [[ "$vol" == "/Volumes/Macintosh HD" ]] && continue
+            for ue_dir in "$vol"/UE_5.* "$vol"/Epic\ Games/UE_5.*; do
+                [[ -d "$ue_dir" ]] && candidates+=("$ue_dir")
+            done
+        done
+    fi
+
+    # Pick the highest version from candidates found so far
+    if (( ${#candidates[@]} > 0 )); then
+        UE5_ROOT="$(_pick_highest "${candidates[@]}")"
+        if [[ -n "$UE5_ROOT" ]]; then
+            log "Found $(basename "$UE5_ROOT") at $UE5_ROOT"
+            return 0
+        fi
+    fi
+
+    # 1d. Spotlight fallback
+    if command -v mdfind &>/dev/null; then
+        local spotlight_hits
+        spotlight_hits=$(mdfind "kMDItemFSName == 'UnrealEditor.app'" 2>/dev/null || true)
+        local -a spotlight_candidates=()
+        while IFS= read -r app_path; do
+            [[ -n "$app_path" ]] || continue
+            local root
+            root="$(_normalize_ue5_root "$app_path")"
+            if [[ -n "$root" ]] && [[ -d "$root" ]]; then
+                spotlight_candidates+=("$root")
+            fi
+        done <<< "$spotlight_hits"
+        if (( ${#spotlight_candidates[@]} > 0 )); then
+            UE5_ROOT="$(_pick_highest "${spotlight_candidates[@]}")"
+            if [[ -n "$UE5_ROOT" ]]; then
+                log "Found $(basename "$UE5_ROOT") via Spotlight at $UE5_ROOT"
+                return 0
+            fi
+        fi
+    fi
+
     err "Unreal Engine 5 not found."
-    err "Searched: ${search_dirs[*]}"
+    err "Searched: LauncherInstalled.dat, ${search_dirs[*]}, /Volumes/*, Spotlight"
     err "Set UE5_ROOT=/path/to/UE_5.x and re-run."
     exit 1
 }
@@ -78,13 +205,27 @@ check_xcode() {
 detect_ue_version() {
     local version_file="$UE5_ROOT/Engine/Build/Build.version"
     if [[ -f "$version_file" ]]; then
-        UE_MAJOR=$(python3 -c "import json; d=json.load(open('$version_file')); print(d.get('MajorVersion', 5))")
-        UE_MINOR=$(python3 -c "import json; d=json.load(open('$version_file')); print(d.get('MinorVersion', 5))")
+        read -r UE_MAJOR UE_MINOR UE_PATCH <<< "$(python3 -c "
+import json
+with open('$version_file') as f:
+    d = json.load(f)
+print(d.get('MajorVersion', 5), d.get('MinorVersion', 0), d.get('PatchVersion', 0))
+")"
         UE_VERSION="${UE_MAJOR}.${UE_MINOR}"
+        log "Detected UE version: ${UE_VERSION}.${UE_PATCH} (from Build.version)"
     else
-        UE_VERSION=$(basename "$UE5_ROOT" | sed 's/UE_//')
+        local dir_name
+        dir_name="$(basename "$UE5_ROOT")"
+        if [[ "$dir_name" =~ ^UE_([0-9]+\.[0-9]+) ]]; then
+            UE_VERSION="${BASH_REMATCH[1]}"
+        else
+            UE_VERSION="5.5"
+            warn "Could not determine UE version; defaulting to $UE_VERSION"
+        fi
+        UE_MAJOR="${UE_VERSION%%.*}"
+        UE_MINOR="${UE_VERSION##*.}"
+        log "Detected UE version: $UE_VERSION (from directory name)"
     fi
-    log "Detected UE version: $UE_VERSION"
 }
 
 patch_uproject() {
